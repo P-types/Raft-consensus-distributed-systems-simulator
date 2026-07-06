@@ -18,7 +18,7 @@ Reference: ["In Search of an Understandable Consensus Algorithm"](https://raft.g
 ## Status
 
 - [x] Phase 1 — Core node state (Follower/Candidate/Leader, terms)
-- [ ] Phase 2 — Leader election (in-process simulation)
+- [x] Phase 2 — Leader election (in-process simulation)
 - [ ] Phase 3 — Log replication
 - [ ] Phase 4 — Real networking (gRPC)
 - [ ] Phase 5 — Fault tolerance (node crashes, partitions)

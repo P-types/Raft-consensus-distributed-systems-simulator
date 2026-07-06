@@ -18,6 +18,26 @@ I should be able to explain any of this out loud without looking anything up.
   term — this is the mechanism that makes majority votes meaningful (a
   candidate can't just ask the same node twice and count it as 2 votes).
 
-## Phase 2 — (fill in once we build it)
+## Phase 2 — Leader election
+
+- Each node runs its own **randomized election timeout** (150-300ms range,
+  per the paper). Nobody tells a node to start an election — it just times
+  out on its own if it hasn't heard from a leader.
+- The randomization is the actual trick that makes elections converge fast:
+  if all nodes timed out at once, they'd tie constantly. Random timeouts mean
+  one node almost always gets a head start.
+- `RequestVote` RPC: candidate sends its term + own id. Voter says yes/no.
+- A voter grants a vote if: (a) the candidate's term is >= its own, AND
+  (b) it hasn't already voted for someone else in that term.
+- Rule (b) is what actually makes "majority" meaningful — without it a
+  candidate could ask the same node twice and fake a majority.
+- Split votes ARE possible and are NOT a bug — if two candidates tie exactly,
+  nobody reaches majority, and the term just... expires. Both go back to
+  being followers-ish and re-try with fresh random timeouts next round.
+  I proved this deliberately in `demo_split_vote.py` — first attempt
+  accidentally showed one candidate sweeping both remaining votes (a bug in
+  MY DEMO, not the algorithm — I hadn't interleaved the requests), fixed by
+  interleaving so both candidates grab exactly one vote each = true 2-2 tie
+  in a 4-node cluster (majority=3).
 
 ## Phase 3 — (fill in once we build it)
