@@ -16,3 +16,10 @@ implementations (etcd) use.
 Reason: if the state machine logic (term handling, state transitions) has
 bugs, no amount of correct networking code will produce a correct Raft
 implementation. Isolate and verify the core logic first.
+
+**2026-07-06** — Implemented the current-term-only commit rule from day one,
+not the naive "commit whenever majority replicates" version.
+Reason: the naive version has a known correctness bug (Raft paper's Figure 8)
+where an old-term entry can get committed then effectively un-committed
+after a leader crash. Building it correctly from the start, with a test
+proving the rule matters, is a stronger story than fixing it later.

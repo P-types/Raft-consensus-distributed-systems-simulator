@@ -40,4 +40,27 @@ I should be able to explain any of this out loud without looking anything up.
   interleaving so both candidates grab exactly one vote each = true 2-2 tie
   in a 4-node cluster (majority=3).
 
-## Phase 3 — (fill in once we build it)
+## Phase 3 — Log replication
+
+- `AppendEntries` RPC carries `prev_log_index`/`prev_log_term` — this is the
+  **consistency check**. A follower only accepts new entries if it can prove
+  its own log already agrees with the leader up to that point.
+- If the check fails, the follower says so and reports how far its log
+  actually goes (`match_index`). The leader backs off `next_index` and
+  retries — potentially multiple rounds, walking backward until it finds
+  the actual point of agreement. I saw this take 3 rounds in
+  `demo_diverged_follower.py` for a follower with one stale uncommitted entry.
+- **Conflict resolution**: if a follower has an entry at some index but it's
+  from a DIFFERENT term than what the leader is sending, the follower
+  truncates its log from that point on and takes the leader's version.
+  "Leader's log always wins" — followers never get to keep divergent history.
+- **The commit rule I almost got wrong**: it's tempting to commit an entry
+  the moment a majority has replicated it, period. This is the Figure-8 bug
+  in the Raft paper: a leader must ONLY commit-by-counting entries from its
+  OWN CURRENT TERM. Older entries get committed as a side effect, indirectly,
+  once a current-term entry commits alongside them. Proved this explicitly
+  in `test_leader_does_not_commit_old_term_entry_by_count_alone` — a majority
+  having an old-term entry is NOT enough on its own.
+- Noticed while testing: a follower's `commit_index` always lags the
+  leader's by one round, since `leader_commit` only piggybacks on the NEXT
+  AppendEntries — not a bug, just how the protocol naturally behaves.
