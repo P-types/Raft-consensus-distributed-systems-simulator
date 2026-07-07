@@ -25,6 +25,7 @@ func (n *Node) Propose(command string) (int, error) {
 	}
 
 	n.Log = append(n.Log, LogEntry{Term: n.CurrentTerm, Command: command})
+	n.persistLocked()
 	return n.lastLogIndex(), nil
 }
 
@@ -45,22 +46,28 @@ func (n *Node) StartHeartbeatLoop(term int) {
 			n.mu.Unlock()
 			return // stepped down or a new term started elsewhere — stop this loop
 		}
-		peers := append([]string{}, n.Peers...)
+		peers := make(map[string]string, len(n.Peers))
+		for id, addr := range n.Peers {
+			peers[id] = addr
+		}
 		n.mu.Unlock()
 
-		for _, peer := range peers {
-			go n.replicateTo(peer, term)
+		for peerID, peerAddr := range peers {
+			if n.IsPeerBlocked(peerID) {
+				continue // simulated partition: don't even try
+			}
+			go n.replicateTo(peerID, peerAddr, term)
 		}
 	}
 }
 
-func (n *Node) replicateTo(peer string, term int) {
+func (n *Node) replicateTo(peerID string, peerAddr string, term int) {
 	n.mu.Lock()
 	if n.State != Leader || n.CurrentTerm != term {
 		n.mu.Unlock()
 		return
 	}
-	nextIdx := n.NextIndex[peer]
+	nextIdx := n.NextIndex[peerID]
 	prevLogIndex := nextIdx - 1
 	prevLogTerm := n.termAt(prevLogIndex)
 	entries := append([]LogEntry{}, n.Log[prevLogIndex:]...)
@@ -74,7 +81,7 @@ func (n *Node) replicateTo(peer string, term int) {
 	}
 	n.mu.Unlock()
 
-	reply, err := callAppendEntries(peer, args)
+	reply, err := callAppendEntries(peerAddr, args)
 	if err != nil {
 		return // peer unreachable this round — next heartbeat tick will retry
 	}
@@ -92,14 +99,14 @@ func (n *Node) replicateTo(peer string, term int) {
 	}
 
 	if reply.Success {
-		n.MatchIndex[peer] = reply.MatchIndex
-		n.NextIndex[peer] = reply.MatchIndex + 1
+		n.MatchIndex[peerID] = reply.MatchIndex
+		n.NextIndex[peerID] = reply.MatchIndex + 1
 		n.advanceCommitIndexLocked()
 	} else {
 		// back off and retry from where the follower says it actually is
-		n.NextIndex[peer] = reply.MatchIndex + 1
-		if n.NextIndex[peer] < 1 {
-			n.NextIndex[peer] = 1
+		n.NextIndex[peerID] = reply.MatchIndex + 1
+		if n.NextIndex[peerID] < 1 {
+			n.NextIndex[peerID] = 1
 		}
 	}
 }

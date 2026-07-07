@@ -2,14 +2,20 @@
 //
 // Run 3 of these in 3 separate terminals to form a real cluster:
 //
-//	go run ./cmd/node --id=A --address=localhost:9001 --peers=localhost:9002,localhost:9003
-//	go run ./cmd/node --id=B --address=localhost:9002 --peers=localhost:9001,localhost:9003
-//	go run ./cmd/node --id=C --address=localhost:9003 --peers=localhost:9001,localhost:9002
+//	go run ./cmd/node --id=A --address=localhost:9001 --peers=B=localhost:9002,C=localhost:9003
+//	go run ./cmd/node --id=B --address=localhost:9002 --peers=A=localhost:9001,C=localhost:9003
+//	go run ./cmd/node --id=C --address=localhost:9003 --peers=A=localhost:9001,B=localhost:9002
 //
-// Then in any terminal, type "propose <text>" — if that node isn't the
-// leader it'll tell you so; find the leader from the logs and propose there.
-// Type "status" to see term/state/log. Type "quit" to exit that node
-// (useful for testing: kill the leader and watch a new election happen).
+// Note --peers format: "peerID=address" pairs, comma-separated. The ID is
+// needed (not just the address) so that "partition <id>" below can block a
+// specific peer by name.
+//
+// Commands (type into any node's terminal):
+//   propose <text>   - submit a command (only works on the current leader)
+//   status           - show term/state/log/commit_index
+//   partition <id>   - simulate cutting the network link to that peer
+//   heal <id>        - restore the link
+//   quit             - exit this process (simulates a crash)
 package main
 
 import (
@@ -35,20 +41,42 @@ func randomElectionTimeout() time.Duration {
 	return electionTimeoutMin + time.Duration(rand.Int63n(int64(span)))
 }
 
+// parsePeers turns "B=localhost:9002,C=localhost:9003" into a map.
+func parsePeers(raw string) (map[string]string, error) {
+	peers := make(map[string]string)
+	if raw == "" {
+		return peers, nil
+	}
+	for _, pair := range strings.Split(raw, ",") {
+		parts := strings.SplitN(pair, "=", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return nil, fmt.Errorf("invalid --peers entry %q, expected format id=address", pair)
+		}
+		peers[parts[0]] = parts[1]
+	}
+	return peers, nil
+}
+
 func main() {
 	id := flag.String("id", "", "this node's id, e.g. A")
 	address := flag.String("address", "", "address to listen on, e.g. localhost:9001")
-	peersRaw := flag.String("peers", "", "comma-separated peer addresses, e.g. localhost:9002,localhost:9003")
+	peersRaw := flag.String("peers", "", "comma-separated peerID=address pairs, e.g. B=localhost:9002,C=localhost:9003")
+	statefile := flag.String("statefile", "", "path to persist state (default: raft-state-<id>.json)")
 	flag.Parse()
 
 	if *id == "" || *address == "" {
-		fmt.Println("usage: node --id=A --address=localhost:9001 --peers=localhost:9002,localhost:9003")
+		fmt.Println("usage: node --id=A --address=localhost:9001 --peers=B=localhost:9002,C=localhost:9003")
 		os.Exit(1)
 	}
 
-	var peers []string
-	if *peersRaw != "" {
-		peers = strings.Split(*peersRaw, ",")
+	peers, err := parsePeers(*peersRaw)
+	if err != nil {
+		log.Fatalf("bad --peers flag: %v", err)
+	}
+
+	statePath := *statefile
+	if statePath == "" {
+		statePath = fmt.Sprintf("raft-state-%s.json", *id)
 	}
 
 	resetCh := make(chan struct{}, 1)
@@ -60,7 +88,12 @@ func main() {
 		}
 	}
 
-	node := raft.NewNode(*id, peers, resetElectionTimer)
+	node, err := raft.NewNodeFromPersistedState(*id, peers, statePath, resetElectionTimer)
+	if err != nil {
+		log.Fatalf("[%s] failed to load persisted state from %s: %v", *id, statePath, err)
+	}
+	log.Printf("[%s] state file: %s (term=%d, votedFor=%q, %d log entries restored)",
+		*id, statePath, node.CurrentTerm, node.VotedFor, len(node.Log))
 
 	if err := raft.StartServer(*address, node); err != nil {
 		log.Fatalf("[%s] failed to start server on %s: %v", *id, *address, err)
@@ -73,6 +106,16 @@ func main() {
 		for {
 			select {
 			case <-timer.C:
+				if node.IsLeader() {
+					// We're leader — our own heartbeats are what keeps
+					// followers happy, not this timer. Don't start an
+					// election against ourselves; just keep the timer
+					// alive in case we get demoted later (e.g. a higher
+					// term shows up), at which point resetElectionTimer
+					// from HandleAppendEntries/HandleRequestVote takes over.
+					timer.Reset(randomElectionTimeout())
+					continue
+				}
 				go node.RunForElection()
 				timer.Reset(randomElectionTimeout())
 			case <-resetCh:
@@ -85,7 +128,7 @@ func main() {
 	}()
 
 	// simple CLI so you can interact with this node from its own terminal
-	fmt.Println("Commands: propose <text> | status | quit")
+	fmt.Println("Commands: propose <text> | status | partition <id> | heal <id> | quit")
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -111,12 +154,28 @@ func main() {
 		case "status":
 			node.PrintStatus()
 
+		case "partition":
+			if len(parts) < 2 {
+				fmt.Println("usage: partition <peer_id>")
+				continue
+			}
+			node.BlockPeer(parts[1])
+			fmt.Printf("simulated partition: now ignoring peer %q in both directions\n", parts[1])
+
+		case "heal":
+			if len(parts) < 2 {
+				fmt.Println("usage: heal <peer_id>")
+				continue
+			}
+			node.UnblockPeer(parts[1])
+			fmt.Printf("healed link to peer %q\n", parts[1])
+
 		case "quit":
 			fmt.Println("exiting")
 			os.Exit(0)
 
 		default:
-			fmt.Println("unknown command. use: propose <text> | status | quit")
+			fmt.Println("unknown command. use: propose <text> | status | partition <id> | heal <id> | quit")
 		}
 	}
 }

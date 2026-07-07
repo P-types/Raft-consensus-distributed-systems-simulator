@@ -10,10 +10,22 @@ import (
 // the real thing: dials every peer over TCP and asks for a vote.
 func (n *Node) RunForElection() {
 	n.mu.Lock()
+	if n.State == Leader {
+		// Defense in depth: a sitting leader's own stale election timer
+		// firing must NEVER demote it back to candidate. This should
+		// already be prevented in main.go (leaders skip starting new
+		// elections entirely), but checking again here means this method
+		// is safe to call unconditionally from anywhere.
+		n.mu.Unlock()
+		return
+	}
 	n.becomeCandidate()
 	term := n.CurrentTerm
 	candidateID := n.ID
-	peers := append([]string{}, n.Peers...)
+	peers := make(map[string]string, len(n.Peers))
+	for id, addr := range n.Peers {
+		peers[id] = addr
+	}
 	n.mu.Unlock()
 
 	log.Printf("[%s] timed out -> CANDIDATE for term %d", candidateID, term)
@@ -30,11 +42,16 @@ func (n *Node) RunForElection() {
 		err   error
 	}
 	results := make(chan voteResult, len(peers))
+	reachablePeers := 0
 
-	for _, peer := range peers {
-		peerAddr := peer
+	for peerID, peerAddr := range peers {
+		if n.IsPeerBlocked(peerID) {
+			continue // simulated partition: don't even try
+		}
+		reachablePeers++
+		addr := peerAddr
 		go func() {
-			reply, err := callRequestVote(peerAddr, &RequestVoteArgs{
+			reply, err := callRequestVote(addr, &RequestVoteArgs{
 				Term:        term,
 				CandidateID: candidateID,
 			})
@@ -42,7 +59,7 @@ func (n *Node) RunForElection() {
 		}()
 	}
 
-	for i := 0; i < len(peers); i++ {
+	for i := 0; i < reachablePeers; i++ {
 		res := <-results
 		if res.err != nil {
 			log.Printf("[%s] vote request failed: %v", candidateID, res.err)
