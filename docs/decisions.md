@@ -23,3 +23,14 @@ Reason: the naive version has a known correctness bug (Raft paper's Figure 8)
 where an old-term entry can get committed then effectively un-committed
 after a leader crash. Building it correctly from the start, with a test
 proving the rule matters, is a stronger story than fixing it later.
+
+**2026-07-07** — Switched to Go for Phase 4 (as planned since Phase 1), but
+used the standard library `net/rpc` instead of gRPC.
+Reason: gRPC requires the `protoc` code-generation toolchain and fetching
+the external `grpc-go` module — both extra dependencies I could not
+pre-verify in the environment this code was written in (no access to the
+Go module proxy or protobuf compiler). `net/rpc` is pure standard library,
+so `go build` alone compiles it with zero external fetches. Correctness and
+"actually compiles on the first try" mattered more here than using the
+fully industry-standard RPC framework. Planned as a later upgrade once this
+version is confirmed working.

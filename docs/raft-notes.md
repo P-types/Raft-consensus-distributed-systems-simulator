@@ -64,3 +64,26 @@ I should be able to explain any of this out loud without looking anything up.
 - Noticed while testing: a follower's `commit_index` always lags the
   leader's by one round, since `leader_commit` only piggybacks on the NEXT
   AppendEntries — not a bug, just how the protocol naturally behaves.
+
+## Phase 4 — Real networking (Go)
+
+- Switched languages here on purpose — see `docs/decisions.md` for why Go,
+  and why `net/rpc` instead of gRPC.
+- The single biggest change from the Python simulation isn't the RPC
+  mechanism, it's **concurrency**: the Python cluster was single-threaded,
+  so nothing could race. Real node processes have RPC handlers, election
+  timers, and heartbeat loops all touching the same state from different
+  goroutines — hence `sync.Mutex` guarding every field.
+- Every RPC call now needs an explicit timeout (I used 200ms). Without one,
+  a single dead/slow peer would hang the whole election or replication
+  round forever — this doesn't come up at all in an in-process simulation,
+  which is exactly why Phase 4 matters as its own step.
+- Heartbeats are continuous now (leader sends AppendEntries to everyone
+  every 50ms, whether or not there's new data) — this is what actually
+  keeps followers from timing out during normal operation, not just a
+  one-shot replication call.
+- I could NOT run/compile this code myself before handing it off (no Go
+  toolchain access in the environment I built it in) — this is the first
+  phase where the person building this project is doing the actual first
+  compile and debug pass, which is realistic: you won't always have your
+  tools review code before you run it for real.
