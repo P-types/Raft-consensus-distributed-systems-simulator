@@ -21,6 +21,8 @@ Reference: ["In Search of an Understandable Consensus Algorithm"](https://raft.g
 - [x] Phase 2 — Leader election (in-process simulation)
 - [x] Phase 3 — Log replication
 - [x] Phase 4 — Real networking (Go, net/rpc) — written but not yet compiled/verified locally
+- [x] Phase 5 — Fault tolerance (persistence + simulated partitions) — same caveat as Phase 4
+- [x] Phase 6 — Web dashboard (HTTP polling, see docs/decisions.md for why not WebSockets)
 - [ ] Phase 4 — Real networking (gRPC)
 - [ ] Phase 5 — Fault tolerance (node crashes, partitions)
 - [ ] Phase 6 — Web dashboard (React + WebSockets)

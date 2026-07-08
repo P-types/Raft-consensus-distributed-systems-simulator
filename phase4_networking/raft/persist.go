@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"time"
 )
 
 type PersistentState struct {
@@ -19,6 +20,13 @@ type PersistentState struct {
 // savePersistentState writes atomically: write to a temp file, then rename
 // over the real file. A crash mid-write leaves the OLD file intact instead
 // of a half-written corrupt one — rename is atomic on the same filesystem.
+//
+// The retry loop below exists specifically for Windows + cloud-sync folders
+// (OneDrive, Dropbox, etc): the sync agent transiently opens files to
+// upload/index them, and Windows refuses to rename over a file that's
+// currently open elsewhere ("Access is denied"). This is not a bug in our
+// logic — it's a normal, expected race with the sync agent — so retrying
+// briefly is the correct fix, not a workaround for something wrong here.
 func savePersistentState(path string, state PersistentState) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
@@ -29,7 +37,17 @@ func savePersistentState(path string, state PersistentState) error {
 	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, path)
+
+	const maxAttempts = 5
+	var renameErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		renameErr = os.Rename(tmpPath, path)
+		if renameErr == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(attempt) * 20 * time.Millisecond) // 20ms, 40ms, 60ms...
+	}
+	return renameErr
 }
 
 // loadPersistentState returns (state, true, nil) if a state file existed,

@@ -9,3 +9,7 @@ node_modules/
 dist/
 .env
 .DS_Store
+
+# Raft persistent state
+phase4_networking/raft-state-*.json
+phase4_networking/*.tmp

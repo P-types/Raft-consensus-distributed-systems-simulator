@@ -87,3 +87,46 @@ I should be able to explain any of this out loud without looking anything up.
   phase where the person building this project is doing the actual first
   compile and debug pass, which is realistic: you won't always have your
   tools review code before you run it for real.
+
+## Phase 5 — Fault tolerance (persistence + simulated partitions)
+
+- **Persistence**: CurrentTerm, VotedFor, and Log are the ONLY things that
+  must survive a crash (NextIndex/MatchIndex/CommitIndex are volatile —
+  they get safely rebuilt after any restart). Writing atomically (temp file
+  + rename) matters: a crash mid-write must never leave a half-written,
+  corrupt state file behind.
+- The whole point of persistence: a restarted node must not vote twice in
+  the same term. Without it, a crash+restart could silently break the one
+  guarantee that makes majority elections safe.
+- **Simulated partitions**: implemented at the application layer
+  (BlockPeer/UnblockPeer), checked on both the sending side (skip dialing a
+  blocked peer) and the receiving side (reject RPCs whose sender is
+  blocked) — a real partition cuts both directions, so the simulation
+  needs to as well, not just one side.
+- The best proof this all actually works: a leader fully cut off from the
+  majority CANNOT advance its commit_index no matter how many client
+  requests it accepts locally — meanwhile the majority side elects a new
+  leader and keeps making real progress. When the old leader is healed, it
+  discovers the higher term via AppendEntries and discards its own
+  uncommitted, orphaned entry in favor of the majority's log. That's Raft's
+  entire safety argument, observable end to end.
+
+## Phase 6 — Live dashboard
+
+- `/status` on each node is a plain JSON snapshot (state, term,
+  commit_index, voted_for, log) — deliberately separate from the Raft RPC
+  machinery itself. Mixing "protocol" endpoints with "observability"
+  endpoints would make the RPC surface harder to reason about.
+- CORS matters here in a way it never has before in this project: the
+  dashboard (opened as a local file, or hosted anywhere) is a DIFFERENT
+  origin than localhost:9001/9002/9003, so the browser blocks the fetch
+  unless the server explicitly allows it (Access-Control-Allow-Origin).
+  Newer Chrome versions add another layer (Private Network Access) for
+  any page trying to reach a localhost/private address — needed an extra
+  header and explicit OPTIONS preflight handling for that.
+- The split-brain detector (red banner if 2+ nodes claim LEADER in the same
+  term) is the most valuable part of this dashboard, not just decoration —
+  it's a LIVE assertion of Raft's core safety property. If my election
+  logic had a bug, this is exactly the kind of thing that would catch it
+  visually, immediately, instead of buried in interleaved terminal logs
+  from 3 separate processes.

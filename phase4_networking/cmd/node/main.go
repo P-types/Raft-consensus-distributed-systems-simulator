@@ -98,7 +98,9 @@ func main() {
 	if err := raft.StartServer(*address, node); err != nil {
 		log.Fatalf("[%s] failed to start server on %s: %v", *id, *address, err)
 	}
+	raft.RegisterStatusEndpoint(node)
 	log.Printf("[%s] listening on %s, peers=%v", *id, *address, peers)
+	log.Printf("[%s] dashboard status endpoint: http://%s/status", *id, *address)
 
 	// election timeout loop — runs for the lifetime of the process
 	go func() {

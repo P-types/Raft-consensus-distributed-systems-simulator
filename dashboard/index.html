@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Raft Cluster Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --muted: #6e7681;
+    --leader: #3fb950;
+    --candidate: #d29922;
+    --follower: #58a6ff;
+    --unreachable: #484f58;
+    --danger: #f85149;
+    --mono: 'SF Mono', 'Cascadia Code', Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    margin: 0;
+    padding: 24px;
+  }
+  h1 {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0 0 4px 0;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 20px;
+  }
+  .config {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+    align-items: center;
+  }
+  .config input {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    width: 190px;
+  }
+  .config label {
+    font-size: 11px;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 3px;
+  }
+  .config-item { display: flex; flex-direction: column; }
+
+  .banner {
+    display: none;
+    background: rgba(248,81,73,0.12);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    padding: 10px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 18px;
+  }
+  .banner.show { display: block; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    border-top: 3px solid var(--unreachable);
+    transition: border-top-color 0.2s;
+  }
+  .card.leader { border-top-color: var(--leader); }
+  .card.candidate { border-top-color: var(--candidate); }
+  .card.follower { border-top-color: var(--follower); }
+  .card.unreachable { opacity: 0.5; }
+
+  .card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .node-id { font-size: 16px; font-weight: 700; }
+  .badge {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .badge.leader { background: rgba(63,185,80,0.15); color: var(--leader); }
+  .badge.candidate { background: rgba(210,153,34,0.15); color: var(--candidate); }
+  .badge.follower { background: rgba(88,166,255,0.15); color: var(--follower); }
+  .badge.unreachable { background: rgba(72,79,88,0.3); color: var(--muted); }
+
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .stat-row .label { color: var(--muted); }
+
+  .log-label {
+    font-size: 11px;
+    color: var(--muted);
+    margin: 12px 0 6px 0;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .log-entries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-height: 24px;
+  }
+  .log-entry {
+    font-size: 10px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: rgba(88,166,255,0.1);
+    border: 1px solid rgba(88,166,255,0.25);
+    white-space: nowrap;
+  }
+  .log-entry.committed {
+    background: rgba(63,185,80,0.15);
+    border-color: rgba(63,185,80,0.35);
+  }
+  .log-empty { color: var(--muted); font-size: 11px; }
+
+  footer {
+    margin-top: 24px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+
+<h1>Raft Cluster Dashboard</h1>
+<div class="subtitle">Polls each node's /status endpoint every 500ms. Not real-time push (see docs/decisions.md for why).</div>
+
+<div class="banner" id="splitBrainBanner">
+  ⚠ SAFETY VIOLATION DETECTED: more than one node claims to be LEADER in the same term. This should never happen — if you see this, there's a real bug.
+</div>
+
+<div class="config" id="configRow"></div>
+
+<div class="grid" id="grid"></div>
+
+<footer>
+  Committed log entries are shown in green, uncommitted in blue.
+  A node that can't be reached (process not running, wrong port, or CORS/network blocked) shows as gray "UNREACHABLE".
+</footer>
+
+<script>
+const DEFAULT_NODES = [
+  { id: 'A', url: 'http://localhost:9001' },
+  { id: 'B', url: 'http://localhost:9002' },
+  { id: 'C', url: 'http://localhost:9003' },
+];
+
+const POLL_INTERVAL_MS = 500;
+
+const configRow = document.getElementById('configRow');
+const grid = document.getElementById('grid');
+const splitBrainBanner = document.getElementById('splitBrainBanner');
+
+// build config inputs so the user can point this at different ports
+DEFAULT_NODES.forEach((node, i) => {
+  const wrap = document.createElement('div');
+  wrap.className = 'config-item';
+  const label = document.createElement('label');
+  label.textContent = `Node ${node.id} URL`;
+  const input = document.createElement('input');
+  input.value = node.url;
+  input.id = `url-${i}`;
+  wrap.appendChild(label);
+  wrap.appendChild(input);
+  configRow.appendChild(wrap);
+});
+
+function getConfiguredNodes() {
+  return DEFAULT_NODES.map((n, i) => ({
+    id: n.id,
+    url: document.getElementById(`url-${i}`).value.trim(),
+  }));
+}
+
+function cardHtml(nodeId, status, reachable) {
+  const state = reachable ? status.state.toLowerCase() : 'unreachable';
+  const stateLabel = reachable ? status.state : 'UNREACHABLE';
+
+  let logHtml = '<div class="log-empty">empty</div>';
+  if (reachable && status.log && status.log.length > 0) {
+    logHtml = status.log.map(e => {
+      const committed = e.index <= status.commit_index;
+      return `<div class="log-entry ${committed ? 'committed' : ''}" title="${escapeHtml(e.command)}">
+        [${e.index}] t${e.term}: ${escapeHtml(truncate(e.command, 14))}
+      </div>`;
+    }).join('');
+  }
+
+  return `
+    <div class="card ${state}">
+      <div class="card-header">
+        <div class="node-id">${nodeId}</div>
+        <div class="badge ${state}">${stateLabel}</div>
+      </div>
+      ${reachable ? `
+        <div class="stat-row"><span class="label">Term</span><span>${status.current_term}</span></div>
+        <div class="stat-row"><span class="label">Commit Index</span><span>${status.commit_index}</span></div>
+        <div class="stat-row"><span class="label">Voted For</span><span>${status.voted_for || '—'}</span></div>
+        <div class="stat-row"><span class="label">Log Length</span><span>${status.log ? status.log.length : 0}</span></div>
+        <div class="log-label">Log</div>
+        <div class="log-entries">${logHtml}</div>
+      ` : `
+        <div class="stat-row"><span class="label">Status</span><span>process not responding</span></div>
+      `}
+    </div>
+  `;
+}
+
+function escapeHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+function truncate(s, n) {
+  return s.length > n ? s.slice(0, n) + '…' : s;
+}
+
+async function pollOnce() {
+  const nodes = getConfiguredNodes();
+
+  const results = await Promise.all(nodes.map(async (node) => {
+    try {
+      const res = await fetch(`${node.url}/status`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const status = await res.json();
+      return { id: node.id, reachable: true, status };
+    } catch (err) {
+      return { id: node.id, reachable: false, status: null };
+    }
+  }));
+
+  // split-brain check: more than one LEADER claiming the SAME term is a
+  // real safety violation and worth surfacing loudly, not just logging
+  const leadersByTerm = {};
+  results.forEach(r => {
+    if (r.reachable && r.status.state === 'Leader') {
+      const term = r.status.current_term;
+      leadersByTerm[term] = (leadersByTerm[term] || 0) + 1;
+    }
+  });
+  const hasSplitBrain = Object.values(leadersByTerm).some(count => count > 1);
+  splitBrainBanner.classList.toggle('show', hasSplitBrain);
+
+  grid.innerHTML = results.map(r => cardHtml(r.id, r.status, r.reachable)).join('');
+}
+
+pollOnce();
+setInterval(pollOnce, POLL_INTERVAL_MS);
+</script>
+
+</body>
+</html>
