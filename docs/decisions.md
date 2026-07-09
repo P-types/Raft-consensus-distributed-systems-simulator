@@ -99,3 +99,25 @@ real WebSocket server in Go needs either a third-party library or a
 hand-rolled protocol implementation, both risky without compile access.
 Polling every 500ms is visually indistinguishable from push at this scale
 and keeps the project's zero-external-dependency property intact.
+
+**2026-07-09** — Added HTTP endpoints (POST /propose, /partition, /heal)
+specifically to support Phase 7's containerized cluster.
+Reason: the interactive terminal CLI from Phase 4/5 assumes a TTY attached
+to stdin, which containers run detached typically don't have. Rather than
+requiring `docker attach` gymnastics for every command, made the whole
+cluster remotely controllable via curl — this also unlocked writing an
+actual automated chaos test (phase7_docker/chaos_test.sh) that verifies
+safety properties programmatically instead of requiring a human to read
+terminal output.
+
+**2026-07-09** — Fixed a real bug surfaced by planning for Docker (before
+even running it): main.go's CLI loop blocked on os.Stdin — in a container
+with no TTY, stdin closes immediately (EOF), which would make that loop
+exit right away and, since it lived directly in main(), take the whole
+process down with it seconds after starting.
+Fix: moved the CLI into a background goroutine; main() now blocks on an
+empty select{} instead, so the process stays alive (serving RPC/HTTP)
+regardless of whether a terminal is attached. This is a good example of a
+bug FOUND BY REASONING about a new deployment target before running
+anything, rather than by trial and error — worth being able to explain the
+difference between the two kinds of debugging in an interview.

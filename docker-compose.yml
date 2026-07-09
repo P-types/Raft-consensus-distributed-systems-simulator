@@ -1,0 +1,71 @@
+# Runs the 3-node Raft cluster as containers.
+#
+# Key difference from running locally with `go run`: nodes talk to each
+# other using their SERVICE NAME as the hostname (e.g. "node-b:9002"), not
+# "localhost" — Docker Compose gives each service its own DNS name on the
+# shared network defined below. --address is bound to :PORT (all
+# interfaces inside the container) rather than localhost:PORT, since
+# "localhost" inside a container only means "this container", not
+# "the host machine" or "other containers".
+#
+# Run:      docker compose up --build
+# Tear down: docker compose down
+# Wipe persisted state too: docker compose down -v
+
+services:
+  node-a:
+    build: ./phase4_networking
+    container_name: raft-node-a
+    command: [
+      "--id=A",
+      "--address=:9001",
+      "--peers=B=node-b:9002,C=node-c:9003",
+      "--statefile=/data/raft-state.json",
+    ]
+    ports:
+      - "9001:9001"
+    volumes:
+      - raft-data-a:/data
+    networks:
+      - raftnet
+
+  node-b:
+    build: ./phase4_networking
+    container_name: raft-node-b
+    command: [
+      "--id=B",
+      "--address=:9002",
+      "--peers=A=node-a:9001,C=node-c:9003",
+      "--statefile=/data/raft-state.json",
+    ]
+    ports:
+      - "9002:9002"
+    volumes:
+      - raft-data-b:/data
+    networks:
+      - raftnet
+
+  node-c:
+    build: ./phase4_networking
+    container_name: raft-node-c
+    command: [
+      "--id=C",
+      "--address=:9003",
+      "--peers=A=node-a:9001,B=node-b:9002",
+      "--statefile=/data/raft-state.json",
+    ]
+    ports:
+      - "9003:9003"
+    volumes:
+      - raft-data-c:/data
+    networks:
+      - raftnet
+
+networks:
+  raftnet:
+    driver: bridge
+
+volumes:
+  raft-data-a:
+  raft-data-b:
+  raft-data-c:

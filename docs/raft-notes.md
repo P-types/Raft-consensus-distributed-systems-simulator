@@ -130,3 +130,25 @@ I should be able to explain any of this out loud without looking anything up.
   logic had a bug, this is exactly the kind of thing that would catch it
   visually, immediately, instead of buried in interleaved terminal logs
   from 3 separate processes.
+
+## Phase 7 — Containerization
+
+- Inside a container, "localhost" means "this container only" — NOT the
+  host machine, and NOT other containers. Peers must be addressed by their
+  Docker Compose SERVICE NAME (e.g. "node-b:9002"), which Compose resolves
+  via its own internal DNS on the shared network. Binding address also
+  changes: ":9001" (all interfaces) instead of "localhost:9001", or other
+  containers literally cannot reach this one.
+- The stdin/TTY issue was the most interesting bug of this phase, and I
+  found it by reasoning about the deployment target BEFORE running
+  anything, not by trial and error: a container run without `-it` has
+  stdin closed immediately, and my CLI loop lived directly in main() —
+  meaning the process would have exited itself seconds after starting.
+  Moving the CLI to a goroutine and blocking main() forever fixed it.
+- Adding HTTP control endpoints (propose/partition/heal) turned out to be
+  worth more than just "Docker compatibility" — it made the whole cluster
+  scriptable, which directly enabled the automated chaos test. Manual
+  terminal-based fault injection (Phase 5) proves the behavior once, by
+  hand; a script that curls the same endpoints and asserts on the results
+  proves it EVERY time, automatically, which is a meaningfully stronger
+  claim about the implementation's correctness.

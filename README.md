@@ -23,6 +23,7 @@ Reference: ["In Search of an Understandable Consensus Algorithm"](https://raft.g
 - [x] Phase 4 — Real networking (Go, net/rpc) — written but not yet compiled/verified locally
 - [x] Phase 5 — Fault tolerance (persistence + simulated partitions) — same caveat as Phase 4
 - [x] Phase 6 — Web dashboard (HTTP polling, see docs/decisions.md for why not WebSockets)
+- [x] Phase 7 — Containerized cluster (Docker Compose) — same untested-by-me caveat as other Go phases
 - [ ] Phase 4 — Real networking (gRPC)
 - [ ] Phase 5 — Fault tolerance (node crashes, partitions)
 - [ ] Phase 6 — Web dashboard (React + WebSockets)
