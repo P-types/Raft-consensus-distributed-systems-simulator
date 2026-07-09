@@ -1,0 +1,4 @@
+raft-state-*.json
+raft-state-*.json.tmp
+*.exe
+.git

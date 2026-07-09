@@ -99,8 +99,12 @@ func main() {
 		log.Fatalf("[%s] failed to start server on %s: %v", *id, *address, err)
 	}
 	raft.RegisterStatusEndpoint(node)
+	raft.RegisterProposeEndpoint(node)
+	raft.RegisterPartitionEndpoint(node)
+	raft.RegisterHealEndpoint(node)
 	log.Printf("[%s] listening on %s, peers=%v", *id, *address, peers)
 	log.Printf("[%s] dashboard status endpoint: http://%s/status", *id, *address)
+	log.Printf("[%s] HTTP control endpoints: POST /propose, /partition, /heal", *id)
 
 	// election timeout loop — runs for the lifetime of the process
 	go func() {
@@ -129,55 +133,73 @@ func main() {
 		}
 	}()
 
-	// simple CLI so you can interact with this node from its own terminal
-	fmt.Println("Commands: propose <text> | status | partition <id> | heal <id> | quit")
-	scanner := bufio.NewScanner(os.Stdin)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	// simple CLI so you can interact with this node from its own terminal.
+	// Runs in a goroutine and NEVER exits the process on its own — this
+	// matters specifically for Docker: a container run without an
+	// interactive TTY gets stdin closed immediately (EOF), which would
+	// make a blocking scanner loop in main() return right away and kill
+	// the whole node process moments after it started. Running it in the
+	// background and blocking main() on an empty channel instead means
+	// this node keeps serving RPC/HTTP regardless of whether a terminal
+	// is attached — remote control is via the HTTP endpoints
+	// (propose/partition/heal) in that case anyway.
+	go func() {
+		fmt.Println("Commands: propose <text> | status | partition <id> | heal <id> | quit")
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			parts := strings.SplitN(line, " ", 2)
+			cmd := parts[0]
+
+			switch cmd {
+			case "propose":
+				if len(parts) < 2 {
+					fmt.Println("usage: propose <text>")
+					continue
+				}
+				index, err := node.Propose(parts[1])
+				if err != nil {
+					fmt.Printf("cannot propose: %v (this node isn't leader)\n", err)
+					continue
+				}
+				fmt.Printf("appended at index %d, replicating in background...\n", index)
+
+			case "status":
+				node.PrintStatus()
+
+			case "partition":
+				if len(parts) < 2 {
+					fmt.Println("usage: partition <peer_id>")
+					continue
+				}
+				node.BlockPeer(parts[1])
+				fmt.Printf("simulated partition: now ignoring peer %q in both directions\n", parts[1])
+
+			case "heal":
+				if len(parts) < 2 {
+					fmt.Println("usage: heal <peer_id>")
+					continue
+				}
+				node.UnblockPeer(parts[1])
+				fmt.Printf("healed link to peer %q\n", parts[1])
+
+			case "quit":
+				fmt.Println("exiting")
+				os.Exit(0)
+
+			default:
+				fmt.Println("unknown command. use: propose <text> | status | partition <id> | heal <id> | quit")
+			}
 		}
-		parts := strings.SplitN(line, " ", 2)
-		cmd := parts[0]
+		// scanner.Scan() returned false — stdin closed or hit EOF (normal
+		// in a container with no TTY attached). Deliberately NOT exiting
+		// here: the node should keep running and stay controllable via
+		// HTTP even without a terminal attached.
+	}()
 
-		switch cmd {
-		case "propose":
-			if len(parts) < 2 {
-				fmt.Println("usage: propose <text>")
-				continue
-			}
-			index, err := node.Propose(parts[1])
-			if err != nil {
-				fmt.Printf("cannot propose: %v (this node isn't leader)\n", err)
-				continue
-			}
-			fmt.Printf("appended at index %d, replicating in background...\n", index)
-
-		case "status":
-			node.PrintStatus()
-
-		case "partition":
-			if len(parts) < 2 {
-				fmt.Println("usage: partition <peer_id>")
-				continue
-			}
-			node.BlockPeer(parts[1])
-			fmt.Printf("simulated partition: now ignoring peer %q in both directions\n", parts[1])
-
-		case "heal":
-			if len(parts) < 2 {
-				fmt.Println("usage: heal <peer_id>")
-				continue
-			}
-			node.UnblockPeer(parts[1])
-			fmt.Printf("healed link to peer %q\n", parts[1])
-
-		case "quit":
-			fmt.Println("exiting")
-			os.Exit(0)
-
-		default:
-			fmt.Println("unknown command. use: propose <text> | status | partition <id> | heal <id> | quit")
-		}
-	}
+	select {} // block forever; this process's real work happens in goroutines
+	// (RPC server, HTTP endpoints, election timer, heartbeat loop) started above
 }
